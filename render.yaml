@@ -1,0 +1,23 @@
+# Render Blueprint: New > Blueprint > pick this repo. Creates the API on the free plan.
+services:
+  - type: web
+    name: enigma-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt && python -m scripts.train
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: DATABASE_URL
+        sync: false          # paste your Neon connection string in the dashboard
+      - key: CORS_ORIGINS
+        sync: false          # e.g. https://enigma.vercel.app
+      - key: CORS_ORIGIN_REGEX
+        value: https://.*\.vercel\.app
+      - key: TMDB_API_KEY
+        sync: false          # optional: real posters (free key from themoviedb.org)
+      - key: TRAIN_MISSING_ON_STARTUP
+        value: "true"

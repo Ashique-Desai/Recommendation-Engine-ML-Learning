@@ -1,0 +1,6 @@
+fastapi[standard]>=0.115,<1.0
+pydantic-settings>=2.4
+numpy>=2.0
+pandas>=2.2
+sqlalchemy>=2.0
+psycopg[binary]>=3.2

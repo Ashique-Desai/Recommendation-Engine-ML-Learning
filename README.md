@@ -1,6 +1,6 @@
 # Recommendation Engine – ML Learning
 
-A personal movie recommendation engine that I started on my local machine on **8 November 2026**.
+A personal movie recommendation engine with a web frontend, called **Enigma**. I started it on my local machine on **8 November 2026**.
 
 ## Why this project
 
@@ -9,46 +9,82 @@ I had two goals:
 1. **Learn machine learning** by building a real recommender system from scratch.
 2. **Find good content to watch.** I don't find IMDb-style recommendations satisfying. An IMDb rating is an aggregate of everyone's votes, so it ignores the taste of the individual viewer. A film rated 8.5 by the crowd might be a bad match for me, and a 6.8 might be exactly my kind of movie.
 
-This project does what IMDb doesn't: it recommends movies based on **your** ratings and on the ratings of people whose taste is similar to yours. It uses two classic collaborative-filtering approaches:
+Enigma does what IMDb doesn't: you rate a few movies you've seen, and it recommends movies based on **your** ratings and on the ratings of people whose taste is similar to yours.
 
-- **User-based k-Nearest Neighbours (kNN) with cosine similarity**: find the users who rate movies most like you do, then recommend what they liked.
-- **Matrix Factorization (Funk-style SVD)**: learn a hidden "taste vector" for each user and a "trait vector" for each movie, then predict ratings from how well they match.
+## What's inside
+
+- **Backend** (`backend/`): a FastAPI service that loads the MovieLens data, builds the recommendation models, and serves movies, recommendations and anonymous rating profiles.
+- **Frontend** (`frontend/`): a Next.js app (exported as a static site) where you search and rate movies, then see your picks and your "taste twins".
+- **Dataset** (`ml-latest-small/`): the MovieLens ratings the models learn from.
+
+## The models
+
+You can switch between two collaborative-filtering engines in the UI.
+
+| Key | Name in the UI | How it works |
+|-----|----------------|--------------|
+| `knn-v1` (default) | Taste twins (user kNN) | Mean-centres your ratings, finds the 30 MovieLens users with the most similar taste (cosine similarity), and predicts each movie from how those users rated it compared with their own average. A movie is only ranked if at least 3 of your neighbours rated it. |
+| `mf-v1` | Taste dimensions (matrix factorization) | Funk-style SVD trained with SGD: `r̂(u,i) = μ + b_u + b_i + p_u · q_i`, with 100 latent factors. A new visitor has no trained vector, so the backend "folds you in": it keeps the movie factors fixed and solves a small ridge regression for your bias and taste vector. This takes milliseconds, so the model doesn't need retraining for each visitor. |
+
+Models are defined in `backend/app/recommenders/specs.py`. Each one has a stable key, so you add a new version (for example `mf-v2`) next to the old one instead of changing what an existing key means.
+
+The trained matrix factorization model is saved to `backend/artifacts/mf-v1.npz`. At startup the backend loads it if it still matches the model settings and the data. Otherwise it retrains, which takes about a minute. kNN is rebuilt at every startup, which takes about a second.
 
 ## Dataset
 
-The project uses the [MovieLens](https://grouplens.org/datasets/movielens/) **ml-latest-small** dataset from GroupLens Research. It has about 100,000 ratings of about 9,000 movies by 610 users. The dataset lives in `ml-latest-small/`. See [`ml-latest-small/README.txt`](ml-latest-small/README.txt) for its details and license terms. It is not for commercial use without permission from GroupLens.
+The project uses the [MovieLens](https://grouplens.org/datasets/movielens/) **ml-latest-small** dataset from GroupLens Research: 100,836 ratings of 9,742 movies by 610 users. See [`ml-latest-small/README.txt`](ml-latest-small/README.txt) for its details and license terms. It is not for commercial use without permission from GroupLens.
 
 ## Project structure
 
-| File | What it does |
-|------|--------------|
-| `common.py` | Shared helpers: loads the ratings, makes a reproducible per-user train/test split (20% of each user's ratings held out, seed 42), and defines the metrics (RMSE, MAE, Precision@10, Recall@10). Every model uses the same split so their scores can be compared. |
-| `step2_evaluate_knn.py` | Compares two baselines (global mean, popularity ranking) with a mean-centred **user-kNN** model that uses cosine similarity (k = 30). |
-| `step3_matrix_factorization.py` | A from-scratch NumPy **matrix factorization** model trained with SGD: `r̂(u,i) = μ + b_u + b_i + p_u · q_i`. If `scikit-surprise` is installed, it also compares the result with Surprise's `SVD` on the same split. |
+```
+.
+├── backend/
+│   ├── app/
+│   │   ├── main.py                 # FastAPI entrypoint (/health, mounts /api/v1)
+│   │   ├── config.py               # all settings, read from environment variables
+│   │   ├── catalog.py              # movie metadata + training ratings
+│   │   ├── posters.py              # optional TMDB posters
+│   │   ├── api/v1/                 # routes and request/response schemas
+│   │   ├── recommenders/           # knn.py, mf.py, specs.py, store.py
+│   │   ├── services/               # recommendation logic (filters, taste twins)
+│   │   └── db/                     # SQLAlchemy models for anonymous profiles
+│   ├── artifacts/mf-v1.npz         # saved matrix factorization model
+│   ├── tests/test_api.py
+│   ├── requirements.txt
+│   ├── requirements-dev.txt
+│   └── Dockerfile
+├── frontend/
+│   ├── app/                        # Next.js page and layout
+│   ├── components/                 # RateView, PicksView, TasteTwins, StarRating, ...
+│   ├── lib/                        # api.ts (API client), types.ts, useRatings.ts
+│   ├── .env.example
+│   └── netlify.toml
+├── ml-latest-small/                # MovieLens dataset
+└── render.yaml                     # Render blueprint for the backend
+```
 
-## How the models work
+## API
 
-### User-kNN with cosine similarity
-1. Build a user × movie ratings matrix.
-2. Subtract each user's average rating, so harsh and generous raters can be compared fairly.
-3. Compute the cosine similarity between every pair of users.
-4. To predict a rating for a movie, take a similarity-weighted average of how your 30 nearest neighbours rated it, and add your own average back.
+The backend serves interactive docs at `http://localhost:8000/docs`. The main endpoints are:
 
-### Matrix factorization
-1. Model each rating as the global average, plus a user bias, plus a movie bias, plus the dot product of a user taste vector and a movie trait vector (100 latent factors).
-2. Learn these values with stochastic gradient descent, using regularization to avoid memorising the training data.
-3. Rank the movies you haven't seen by predicted score.
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/health` | Status and the loaded models |
+| GET | `/api/v1/models` | Available recommendation engines |
+| GET | `/api/v1/movies/popular` | Most-rated movies, optionally by genre |
+| GET | `/api/v1/movies/search?q=` | Search movies by title |
+| GET | `/api/v1/movies/{id}/poster` | Redirects to the poster image (when a TMDB key is set) |
+| GET | `/api/v1/genres` | List of genres |
+| POST | `/api/v1/recommendations` | Recommendations from `ratings` or a `profileId`, with an optional model, limit and genre filter |
+| POST/GET/PUT/DELETE | `/api/v1/profiles/...` | Create an anonymous profile and manage its ratings |
 
-## Evaluation
-
-The models are measured in two ways:
-- **Rating accuracy**: RMSE and MAE, which show how close the predicted stars are to the real ones.
-- **Recommendation quality**: Precision@10 and Recall@10, which show how many of the top 10 recommendations are movies the user actually rated 4 stars or more in the hidden test set.
+Your ratings are kept in the browser's localStorage, so the UI keeps working if the backend is asleep. They are also copied to an anonymous profile in the database in the background.
 
 ## Running the project locally
 
 ### 1. Prerequisites
-- Python 3.9 or newer
+- Python 3.12 (3.10 or newer should work)
+- Node.js 20 or newer
 - Git
 
 ### 2. Clone the repository
@@ -57,48 +93,56 @@ git clone https://github.com/Ashique-Desai/Recommendation-Engine-ML-Learning.git
 cd Recommendation-Engine-ML-Learning
 ```
 
-### 3. Create a virtual environment and install dependencies
+### 3. Start the backend
 ```bash
+cd backend
 python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
 
-pip install numpy pandas
-pip install scikit-surprise      # optional, only needed for the Surprise SVD comparison
+# The backend reads the dataset from DATA_DIR (default: backend/data)
+export DATA_DIR=../ml-latest-small # Windows PowerShell: $env:DATA_DIR="../ml-latest-small"
+fastapi dev app/main.py
 ```
+The API runs at `http://localhost:8000`, with docs at `http://localhost:8000/docs`. Locally it uses a SQLite database (`backend/local.db`).
 
-### 4. Train and test the models
-Run each script from the project root so that `ml-latest-small/ratings.csv` can be found.
+You can also put settings in `backend/.env`. The optional ones are:
 
-Each script does the whole pipeline in one go. It loads the ratings, splits them into train and test sets (80/20 per user, fixed seed, so every run uses the same split), trains the model on the training set only, and evaluates it on the held-out test set.
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `DATA_DIR` | `backend/data` | Folder with `movies.csv`, `links.csv` and `ratings.csv` |
+| `ENABLED_MODELS` | `knn-v1,mf-v1` | Models to load. The first one is the default |
+| `TRAIN_MISSING_ON_STARTUP` | `true` | Retrain a model at startup if its saved file is missing or out of date |
+| `MIN_ITEM_RATINGS` | `5` | Hide movies with fewer ratings than this |
+| `DATABASE_URL` | SQLite file | For example a Postgres URL: `postgresql+psycopg://user:pass@host/db?sslmode=require` |
+| `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated frontends allowed to call the API |
+| `CORS_ORIGIN_REGEX` | unset | For example `https://.*\.vercel\.app` |
+| `TMDB_API_KEY` | unset | Free [TMDB](https://www.themoviedb.org/settings/api) key for real posters. Without it, the UI shows generated posters |
 
-**Step 2: baselines and user-kNN**
+### 4. Start the frontend
+In a second terminal:
 ```bash
-python step2_evaluate_knn.py
+cd frontend
+cp .env.example .env.local         # sets NEXT_PUBLIC_API_URL=http://localhost:8000
+npm install
+npm run dev
 ```
-This prints the size of the train and test sets, then the scores for:
-- `Global mean`: RMSE and MAE for always predicting the average rating. Every model should beat this.
-- `Popularity`: P@10 and R@10 for recommending the same most-rated movies to everyone.
-- `User-kNN`: RMSE, MAE, P@10 and R@10 for the cosine-similarity kNN model.
+Open `http://localhost:3000`, rate some movies (about 10 gives noticeably better picks), then open the picks tab.
 
-This takes a few seconds.
-
-**Step 3: matrix factorization**
+### 5. Run the tests
 ```bash
-python step3_matrix_factorization.py
+cd backend
+source .venv/bin/activate
+DATA_DIR=../ml-latest-small pytest
 ```
-This trains the from-scratch matrix factorization model for 20 epochs. After each epoch it prints the train and test RMSE, so you can watch the model learn and spot overfitting. It then prints the final RMSE, MAE, P@10 and R@10. If `scikit-surprise` is installed, it also trains Surprise's `SVD` on the same split for comparison.
 
-This takes longer, a few minutes depending on your machine, because the SGD loop runs in pure Python.
+## Deployment
 
-### 5. Experiment
-To try other settings, change the hyperparameters in the `__main__` block of each script:
-- kNN: `UserKNN(k=30)`, the number of neighbours
-- Matrix factorization: `MatrixFactorization(n_factors=100, lr=0.005, reg=0.02, n_epochs=20)`
+The frontend builds to a static site (`npm run build` writes to `frontend/out/`), so it can be hosted on any static host. `frontend/netlify.toml` is set up for Netlify. Set `NEXT_PUBLIC_API_URL` to your backend's URL.
 
-The split and metrics are defined in `common.py`. Keep them the same across models so the scores stay comparable.
+The backend can run on any Python host. `render.yaml` (Render) and `backend/Dockerfile` are included. In production, set `DATABASE_URL` to a Postgres database, `CORS_ORIGINS` to the frontend's URL and `DATA_DIR` to the folder with the dataset.
 
 ## Next ideas
 
-- Add my own ratings and get personal top-N recommendations.
-- Try item-based kNN and hybrid approaches.
-- Tune the hyperparameters (k, number of factors, learning rate, regularization).
+- Add a training/evaluation script that compares models (RMSE, MAE, Precision@10, Recall@10) on a fixed train/test split.
+- Try new model versions (for example `mf-v2` with different hyperparameters) side by side with the current ones.

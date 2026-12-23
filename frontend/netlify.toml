@@ -1,0 +1,7 @@
+# Netlify: set "Base directory" to frontend, and NEXT_PUBLIC_API_URL in Site settings > Environment.
+[build]
+  command = "npm run build"
+  publish = "out"
+
+[build.environment]
+  NODE_VERSION = "20"
